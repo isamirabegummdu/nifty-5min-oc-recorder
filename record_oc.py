@@ -78,7 +78,10 @@ def get_vix(s):
     except Exception:
         pass
     return 14.45
+warn_sent = set()
+
 def eval_spot(vix, oc_df, live_nse_spot=0):
+    global warn_sent
     try:
         df = yf.download("^NSEI", period="25d", interval="5m", progress=False)
         if df.empty: return
@@ -89,6 +92,7 @@ def eval_spot(vix, oc_df, live_nse_spot=0):
             df.iloc[-1, df.columns.get_loc("Close")] = live_nse_spot
             df.iloc[-1, df.columns.get_loc("High")] = max(float(df.iloc[-1]["High"]), live_nse_spot)
             df.iloc[-1, df.columns.get_loc("Low")] = min(float(df.iloc[-1]["Low"]), live_nse_spot)
+
         df["rng"] = df["High"] - df["Low"]
         df["avg75"] = df["rng"].rolling(75).mean().shift(1)
         df["avg20"] = df["rng"].rolling(20).mean().shift(1)
@@ -103,6 +107,8 @@ def eval_spot(vix, oc_df, live_nse_spot=0):
         boPend = -1
         inTrd = False
         eBar = eSpot = sl = tp = None
+        setup_seq = 0
+        ref_id = "T00"
         sig, info = None, {}
 
         for i in range(76, len(df)):
@@ -112,6 +118,8 @@ def eval_spot(vix, oc_df, live_nse_spot=0):
             last = (i == len(df) - 1)
 
             if (c < o) and (r["clv"] < 0.30) and (r["rng"] > 2.5 * r["avg75"]) and not inTrd:
+                setup_seq += 1
+                ref_id = f"T{setup_seq:02d}"
                 supH, supL, swpL, supBar, supDay, boPend = h, l, l, i, dc, -1
 
             elap = (dc - supDay) if supDay is not None else 99
@@ -132,10 +140,15 @@ def eval_spot(vix, oc_df, live_nse_spot=0):
             if not inTrd:
                 if boPend == -1 and raw:
                     boPend = i
-                    if last: sig, info = "WATCH", {"h": supH, "c": c}
+                    if last: sig, info = "WATCH", {"ref": ref_id, "h": supH, "c": c}
                 elif boPend != -1 and i == boPend + 1:
                     if supH and (c > supH) and (l >= supH - 5.0): buy = True
                     boPend = -1
+                elif last and vswp and (supBar and i > supBar) and (boPend == -1):
+                    dist_to_bo = supH - c
+                    if 0 < dist_to_bo <= 15.0 and f"PRE_BO_{ref_id}" not in warn_sent:
+                        warn_sent.add(f"PRE_BO_{ref_id}")
+                        sig, info = "PRE_BO", {"ref": ref_id, "c": c, "h": supH, "rem": round(dist_to_bo, 1)}
 
             if buy:
                 inTrd, eBar, eSpot = True, i, c
@@ -143,7 +156,7 @@ def eval_spot(vix, oc_df, live_nse_spot=0):
                 tp = c * (1.0 + dm * dv)
                 dopen = float(df[df["dt"] == r["dt"]].iloc[0]["Open"])
                 grd = "A+ SUPER (2.85 PF)" if (sdist >= 15.0 and c > dopen) else "A STANDARD"
-                if last: sig, info = "BUY", {"e": c, "sl": sl, "tp": tp, "g": grd}
+                if last: sig, info = "BUY", {"ref": ref_id, "e": c, "sl": sl, "tp": tp, "g": grd}
                 supH, boPend = None, -1
             elif inTrd:
                 ex_r, ex_p = None, c
@@ -152,12 +165,24 @@ def eval_spot(vix, oc_df, live_nse_spot=0):
                 elif o >= tp: ex_r, ex_p = "GAP TP", o
                 elif h >= tp: ex_r, ex_p = "TP", tp
                 elif (i - eBar) >= 75: ex_r, ex_p = "75-BAR EXIT", c
+
                 if ex_r:
                     inTrd = False
-                    if last: sig, info = "EXIT", {"r": ex_r, "p": ex_p, "pnl": round(ex_p - eSpot, 1)}
+                    if last: sig, info = "EXIT", {"ref": ref_id, "r": ex_r, "p": ex_p, "pnl": round(ex_p - eSpot, 1)}
+                elif last:
+                    tp_dist = tp - eSpot
+                    sl_dist = eSpot - sl
+                    if tp_dist > 0 and (c - eSpot) >= 0.80 * tp_dist and f"TP_{ref_id}" not in warn_sent:
+                        warn_sent.add(f"TP_{ref_id}")
+                        sig, info = "NEAR_TP", {"ref": ref_id, "c": c, "tp": tp, "rem": round(tp - c, 1), "pnl": round(c - eSpot, 1)}
+                    elif sl_dist > 0 and (eSpot - c) >= 0.80 * sl_dist and f"SL_{ref_id}" not in warn_sent:
+                        warn_sent.add(f"SL_{ref_id}")
+                        sig, info = "NEAR_SL", {"ref": ref_id, "c": c, "sl": sl, "rem": round(c - sl, 1), "pnl": round(c - eSpot, 1)}
 
-        if sig == "WATCH":
-            send_tg(f"🟡 <b>0B. SPOT BREAKOUT WATCH</b>\nSpot: <b>{info['c']:.1f}</b> > Supply High (<b>{info['h']:.1f}</b>)\nWait 1 bar for hold confirmation.")
+        if sig == "PRE_BO":
+            send_tg(f"🔵 <b>[Ref #{info['ref']}] 0A. APPROACHING BREAKOUT LINE</b>\nSpot: <b>{info['c']:.1f}</b> (Only <b>{info['rem']} pts</b> below BO Line <b>{info['h']:.1f}</b>)\nAction: Keep ATM CE ready!")
+        elif sig == "WATCH":
+            send_tg(f"🟡 <b>[Ref #{info['ref']}] 0B. SPOT BREAKOUT WATCH</b>\nSpot: <b>{info['c']:.1f}</b> > Supply High (<b>{info['h']:.1f}</b>)\nWait 1 bar for hold confirmation.")
         elif sig == "BUY":
             k = round(info["e"] / 50.0) * 50
             otxt = f"NW {k} CE"
@@ -167,9 +192,13 @@ def eval_spot(vix, oc_df, live_nse_spot=0):
                 if not sub.empty:
                     r0 = sub.iloc[0]
                     otxt = f"{r0['Expiry']} {k} CE @ ₹{r0['CE_LTP']} (Δ:{r0['CE_Delta']}, IV:{r0['CE_IV']}%)"
-            send_tg(f"🟢 <b>1. CONFIRMED SPOT BUY</b>\nGrade: <b>{info['g']}</b>\nOption: <b>{otxt}</b>\nSpot Entry: <b>{info['e']:.1f}</b>\nTP: <b>{info['tp']:.1f}</b> | SL: <b>{info['sl']:.1f}</b>")
+            send_tg(f"🟢 <b>[Ref #{info['ref']}] 1. CONFIRMED SPOT BUY</b>\nGrade: <b>{info['g']}</b>\nOption: <b>{otxt}</b>\nSpot Entry: <b>{info['e']:.1f}</b>\nTP: <b>{info['tp']:.1f}</b> | SL: <b>{info['sl']:.1f}</b>")
+        elif sig == "NEAR_TP":
+            send_tg(f"🎯 <b>[Ref #{info['ref']}] 2A. PRE-EXIT: NEAR TARGET (80%+)</b>\nSpot: <b>{info['c']:.1f}</b> (Only <b>{info['rem']} pts</b> away from TP <b>{info['tp']:.1f}</b>)\nGain: <b>+{info['pnl']} pts</b> | Ready to book/trail!")
+        elif sig == "NEAR_SL":
+            send_tg(f"⚠️ <b>[Ref #{info['ref']}] 2A. PRE-EXIT: NEAR STOP LOSS</b>\nSpot: <b>{info['c']:.1f}</b> (Only <b>{info['rem']} pts</b> above SL <b>{info['sl']:.1f}</b>)\nPnL: <b>{info['pnl']} pts</b> | Stay alert!")
         elif sig == "EXIT":
-            send_tg(f"🔴 <b>2. EXIT POSITION ({info['r']})</b>\nExit Spot: <b>{info['p']:.1f}</b> | PnL: <b>{info['pnl']:+.1f} pts</b>")
+            send_tg(f"🔴 <b>[Ref #{info['ref']}] 2B. EXIT POSITION ({info['r']})</b>\nExit Spot: <b>{info['p']:.1f}</b> | PnL: <b>{info['pnl']:+.1f} pts</b>")
     except Exception as e:
         print("Eval err:", e)
 prev_iv = {}
