@@ -1,42 +1,31 @@
-name: Nifty 5-Min Option Chain Recorder
+import requests
 
-on:
-  schedule:
-    - cron: '40 3 * * 1-5'
-  workflow_dispatch:
+BOT_TOKEN = "9141108533:AAE8ie4CPOOFcUfe2B_o1Bkox7FWbSkX478"
+BASE_URL = "https://telegram.org" + BOT_TOKEN
 
-permissions:
-  contents: write
+def get_chat_id_and_test():
+    # 1. உங்கள் Chat ID-ஐத் தானாக எடுத்தல்
+    res = requests.get(f"{BASE_URL}/getUpdates", timeout=10).json()
+    
+    if not res.get("ok") or not res.get("result"):
+        print("Error: முதலில் Telegram-ல் @Nifty5MFIIDII_Alert_bot திறந்து 'Hi' என ஒரு மெசேஜ் அனுப்புங்கள்!")
+        return
 
-jobs:
-  record-oc:
-    runs-on: ubuntu-latest
-    timeout-minutes: 400
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+    chat_id = res["result"][-1]["message"]["chat"]["id"]
+    print(f"✅ உங்கள் TELEGRAM_CHAT_ID இதுதான்: {chat_id}")
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
+    # 2. உடனடியாக உங்கள் Telegram-க்கு டெஸ்ட் மெசேஜ் அனுப்புதல்
+    msg = f"🚀 <b>Telegram Alert Connected!</b>\nஉங்கள் Chat ID: <code>{chat_id}</code>"
+    send_res = requests.post(
+        f"{BASE_URL}/sendMessage",
+        json={"chat_id": chat_id, "text": msg, "parse_mode": "HTML"},
+        timeout=10
+    ).json()
 
-      - name: Install Libraries
-        run: |
-          pip install requests pandas scipy numpy yfinance
+    if send_res.get("ok"):
+        print("🎉 வெற்றி! உங்கள் Telegram-க்கு மெசேஜ் வந்துவிட்டது, சரிபார்க்கவும்!")
+    else:
+        print("Send Error:", send_res)
 
-      - name: Run 5-Min Option Chain & Signal Engine
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          python record_oc.py
-
-      - name: Save CSV Data to GitHub
-        if: always()
-        run: |
-          mkdir -p option_chain_data
-          git config --local user.email "action@github.com"
-          git config --local user.name "OC Recorder Bot"
-          git add option_chain_data/
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Add Nifty 5-min OC data" && git push)
+if __name__ == "__main__":
+    get_chat_id_and_test()
