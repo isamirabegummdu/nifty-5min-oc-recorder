@@ -1,0 +1,39 @@
+name: Nifty 5-Min Option Chain Recorder
+
+on:
+  schedule:
+    # தினமும் காலை 9:10 AM (IST) மணிக்குத் தொடங்கும் (UTC 03:40)
+    - cron: '40 3 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  record-oc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 400
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install Libraries
+        run: |
+          pip install requests pandas
+
+      - name: Run 5-Min Option Chain Recorder
+        run: |
+          python record_oc.py
+
+      - name: Save CSV Data to GitHub
+        if: always()
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "OC Recorder Bot"
+          git add option_chain_data/
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Add Nifty 5-min OC data" && git push)
