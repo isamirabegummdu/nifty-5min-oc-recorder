@@ -16,16 +16,25 @@ TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 def send_tg(msg):
-    if not TG_TOKEN: return
+    tok = TG_TOKEN.strip()
+    if not tok:
+        print("TG error: TELEGRAM_BOT_TOKEN is empty!")
+        return
     try:
-        base = "https://api.telegram." + f"org/bot{TG_TOKEN}"
-        cid = TG_CHAT_ID
+        base = "https://api.telegram." + f"org/bot{tok}"
+        cid = TG_CHAT_ID.strip()
         if not cid:
             u_res = requests.get(f"{base}/getUpdates", timeout=10).json()
-            if u_res.get("ok") and u_res.get("result"):
-                cid = str(u_res["result"][-1]["message"]["chat"]["id"])
+            for item in reversed(u_res.get("result", [])):
+                chat_obj = item.get("message", {}).get("chat") or item.get("my_chat_member", {}).get("chat")
+                if chat_obj and chat_obj.get("id"):
+                    cid = str(chat_obj["id"])
+                    break
         if cid:
-            requests.post(f"{base}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML"}, timeout=10)
+            r = requests.post(f"{base}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML"}, timeout=10).json()
+            print("TG send status:", r.get("ok"), r.get("description", ""))
+        else:
+            print("TG error: No chat_id found. Send 'Hi' to bot on Telegram first!")
     except Exception as e:
         print("TG error:", e)
 
