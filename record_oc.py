@@ -236,10 +236,12 @@ def main():
     os.makedirs("option_chain_data", exist_ok=True)
     now = datetime.now(IST)
     fpath = f"option_chain_data/nifty_oc_{now.strftime('%Y-%m-%d')}.csv"
+    send_tg("🚀 <b>Nifty 5-Min Spot Strategy & OC Engine Started!</b>")
     ms = now.replace(hour=9, minute=15, second=0, microsecond=0)
     me = now.replace(hour=15, minute=32, second=0, microsecond=0)
-    if now < ms: time.sleep((ms - now).total_seconds())
-    send_tg("🚀 <b>Nifty 5-Min Spot Strategy & OC Engine Started!</b>")
+    if now < ms:
+        print("Waiting until 09:15 IST...")
+        time.sleep((ms - now).total_seconds())
     sess = get_sess()
     while True:
         c = datetime.now(IST)
