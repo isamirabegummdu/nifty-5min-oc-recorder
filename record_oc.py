@@ -34,7 +34,7 @@ def send_tg(msg):
             r = requests.post(f"{base}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML"}, timeout=10).json()
             print("TG send status:", r.get("ok"), r.get("description", ""))
         else:
-            print("TG error: No chat_id found. Send 'Hi' to bot on Telegram first!")
+            print("TG error: No chat_id found.")
     except Exception as e:
         print("TG error:", e)
 
