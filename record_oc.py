@@ -18,25 +18,15 @@ TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 def send_tg(msg):
     tok = TG_TOKEN.strip()
     if not tok:
-        print("TG error: TELEGRAM_BOT_TOKEN is empty!")
         return
-    try:
-        base = "https://api.telegram." + f"org/bot{tok}"
-        cid = TG_CHAT_ID.strip()
-        if not cid:
-            u_res = requests.get(f"{base}/getUpdates", timeout=10).json()
-            for item in reversed(u_res.get("result", [])):
-                chat_obj = item.get("message", {}).get("chat") or item.get("my_chat_member", {}).get("chat")
-                if chat_obj and chat_obj.get("id"):
-                    cid = str(chat_obj["id"])
-                    break
-        if cid:
+    base = "https://api.telegram." + f"org/bot{tok}"
+    chat_ids = [c.strip() for c in TG_CHAT_ID.split(",") if c.strip()]
+    for cid in chat_ids:
+        try:
             r = requests.post(f"{base}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML"}, timeout=10).json()
-            print("TG send status:", r.get("ok"), r.get("description", ""))
-        else:
-            print("TG error: No chat_id found.")
-    except Exception as e:
-        print("TG error:", e)
+            print(f"TG send ({cid}):", r.get("ok"), r.get("description", ""))
+        except Exception as e:
+            print(f"TG error ({cid}):", e)
 
 def get_sess():
     s = requests.Session()
