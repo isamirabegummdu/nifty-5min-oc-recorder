@@ -88,13 +88,17 @@ def get_vix(s):
     except Exception:
         pass
     return 14.45
-def eval_spot(vix, oc_df):
+def eval_spot(vix, oc_df, live_nse_spot=0):
     try:
         df = yf.download("^NSEI", period="25d", interval="5m", progress=False)
         if df.empty: return
         if isinstance(df.columns, pd.MultiIndex): df.columns = df.columns.get_level_values(0)
         df.index = df.index.tz_convert(IST)
         df = df.dropna().copy()
+        if live_nse_spot > 0:
+            df.iloc[-1, df.columns.get_loc("Close")] = live_nse_spot
+            df.iloc[-1, df.columns.get_loc("High")] = max(float(df.iloc[-1]["High"]), live_nse_spot)
+            df.iloc[-1, df.columns.get_loc("Low")] = min(float(df.iloc[-1]["Low"]), live_nse_spot)
         df["rng"] = df["High"] - df["Low"]
         df["avg75"] = df["rng"].rolling(75).mean().shift(1)
         df["avg20"] = df["rng"].rolling(20).mean().shift(1)
@@ -229,7 +233,8 @@ def run_cycle(s, cdt, fpath):
         except Exception:
             time.sleep(3)
             s = get_sess()
-    eval_spot(vix, df_out)
+        nse_spot = float(df_out.iloc[0]["Spot"]) if (df_out is not None and not df_out.empty) else 0
+    eval_spot(vix, df_out, nse_spot)
     return s
 
 def main():
