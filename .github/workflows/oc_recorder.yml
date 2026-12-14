@@ -2,7 +2,6 @@ name: Nifty 5-Min Option Chain Recorder
 
 on:
   schedule:
-    # தினமும் காலை 9:10 AM (IST) மணிக்குத் தொடங்கும் (UTC 03:40)
     - cron: '40 3 * * 1-5'
   workflow_dispatch:
 
@@ -24,15 +23,19 @@ jobs:
 
       - name: Install Libraries
         run: |
-          pip install requests pandas scipy numpy
+          pip install requests pandas scipy numpy yfinance
 
-      - name: Run 5-Min Option Chain Recorder
+      - name: Run 5-Min Option Chain & Signal Engine
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python record_oc.py
 
       - name: Save CSV Data to GitHub
         if: always()
         run: |
+          mkdir -p option_chain_data
           git config --local user.email "action@github.com"
           git config --local user.name "OC Recorder Bot"
           git add option_chain_data/
