@@ -24,7 +24,7 @@ jobs:
 
       - name: Install Libraries
         run: |
-          pip install requests pandas
+          pip install requests pandas scipy numpy
 
       - name: Run 5-Min Option Chain Recorder
         run: |
