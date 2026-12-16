@@ -207,7 +207,8 @@ def run_cycle(s, cdt, fpath):
     global prev_iv
     ts = cdt.strftime("%Y-%m-%d %H:%M:00")
     vix = get_vix(s)
-    df_out = None
+       df_out = None
+    nse_spot = 0.0
     for _ in range(3):
         try:
             r = s.get(OC_URL, timeout=15)
@@ -247,12 +248,12 @@ def run_cycle(s, cdt, fpath):
             if rows:
                 df_out = pd.DataFrame(rows).sort_values(["Exp_Type", "Strike"], ascending=[False, True])
                 df_out.to_csv(fpath, mode="a", header=(not os.path.exists(fpath)), index=False)
+                nse_spot = spot
                 print(f"[{ts}] Saved {len(df_out)} rows | Spot: {spot}")
                 break
         except Exception:
             time.sleep(3)
             s = get_sess()
-        nse_spot = float(df_out.iloc[0]["Spot"]) if (df_out is not None and not df_out.empty) else 0
     eval_spot(vix, df_out, nse_spot)
     return s
 
@@ -262,7 +263,7 @@ def main():
     fpath = f"option_chain_data/nifty_oc_{now.strftime('%Y-%m-%d')}.csv"
     send_tg("🚀 <b>Nifty 5-Min Spot Strategy & OC Engine Started!</b>")
     ms = now.replace(hour=9, minute=15, second=0, microsecond=0)
-    me = now.replace(hour=15, minute=32, second=0, microsecond=0)
+    me = now.replace(hour=12, minute=28, second=0, microsecond=0) if now.hour < 12 else now.replace(hour=15, minute=32, second=0, microsecond=0)
     if now < ms:
         print("Waiting until 09:15 IST...")
         time.sleep((ms - now).total_seconds())
