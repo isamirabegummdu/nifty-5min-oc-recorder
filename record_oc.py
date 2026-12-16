@@ -207,7 +207,7 @@ def run_cycle(s, cdt, fpath):
     global prev_iv
     ts = cdt.strftime("%Y-%m-%d %H:%M:00")
     vix = get_vix(s)
-       df_out = None
+    df_out = None
     nse_spot = 0.0
     for _ in range(3):
         try:
