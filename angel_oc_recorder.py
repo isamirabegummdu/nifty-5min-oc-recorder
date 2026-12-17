@@ -6,7 +6,8 @@ import pandas as pd
 from datetime import datetime, timezone, timedelta
 
 IST = timezone(timedelta(hours=5, minutes=30))
-BASE_URL = "https://angelone.in"
+BASE_URL = "https://" + "apiconnect.angelone.in"
+SCRIP_URL = "https://" + "margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json"
 
 def now_ist():
     return datetime.now(IST)
@@ -39,7 +40,8 @@ def angel_login():
         "password": mpin,
         "totp": totp
     }
-    res = requests.post(f"{BASE_URL}/rest/auth/angelbroking/user/v1/loginByPassword", json=payload, headers=headers, timeout=20).json()
+    r = requests.post(f"{BASE_URL}/rest/auth/angelbroking/user/v1/loginByPassword", json=payload, headers=headers, timeout=20)
+    res = r.json()
     if not res.get("status"):
         raise RuntimeError(f"Angel One Login Failed: {res}")
     jwt_token = res["data"]["jwtToken"]
@@ -47,8 +49,7 @@ def angel_login():
     return headers
 
 def get_nifty_expiry_and_tokens():
-    url = "https://angelone.in"
-    res = requests.get(url, timeout=30).json()
+    res = requests.get(SCRIP_URL, timeout=30).json()
     df_m = pd.DataFrame(res)
     df_n = df_m[(df_m["name"] == "NIFTY") & (df_m["instrumenttype"] == "OPTIDX")].copy()
     df_n["exp_dt"] = pd.to_datetime(df_n["expiry"], format="%d%b%Y", errors="coerce")
@@ -130,7 +131,7 @@ def record_snapshot(headers, exp_str, df_tokens):
 def main():
     headers = angel_login()
     exp_str, df_tokens = get_nifty_expiry_and_tokens()
-    print(f"Angel One Connected (angelone.in) | Active Expiry: {exp_str}")
+    print(f"Angel One Connected (apiconnect) | Active Expiry: {exp_str}")
 
     if not is_market_open(now_ist()):
         print("Outside market hours — running single test snapshot...")
