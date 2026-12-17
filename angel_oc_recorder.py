@@ -40,8 +40,7 @@ def angel_login():
         "password": mpin,
         "totp": totp
     }
-    r = requests.post(f"{BASE_URL}/rest/auth/angelbroking/user/v1/loginByPassword", json=payload, headers=headers, timeout=20)
-    res = r.json()
+    res = requests.post(f"{BASE_URL}/rest/auth/angelbroking/user/v1/loginByPassword", json=payload, headers=headers, timeout=20).json()
     if not res.get("status"):
         raise RuntimeError(f"Angel One Login Failed: {res}")
     jwt_token = res["data"]["jwtToken"]
@@ -65,10 +64,10 @@ def record_snapshot(headers, exp_str, df_tokens):
     ts = now_ist()
     ts_str = ts.strftime("%Y-%m-%d %H:%M:%S")
 
-    # 1. Nifty 50 Spot Price (NSE Token: 99926000)
-    ltp_payload = {"exchange": "NSE", "tradingsymbol": "Nifty 50", "symboltoken": "99926000"}
-    spot_res = requests.post(f"{BASE_URL}/order-service/rest/secure/angelbroking/order/v1/getLtpData", json=ltp_payload, headers=headers, timeout=15).json()
-    spot = float(spot_res["data"]["ltp"])
+    # 1. Nifty 50 Spot Price via Market Quote API (NSE Token: 99926000)
+    spot_payload = {"mode": "LTP", "exchangeTokens": {"NSE": ["99926000"]}}
+    spot_res = requests.post(f"{BASE_URL}/rest/secure/angelbroking/market/v1/quote/", json=spot_payload, headers=headers, timeout=15).json()
+    spot = float(spot_res["data"]["fetched"][0]["ltp"])
     atm = round(spot / 50) * 50
 
     # 2. Option Greek & IV API
