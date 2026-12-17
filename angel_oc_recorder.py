@@ -2,6 +2,7 @@ import os
 import time
 import pyotp
 import requests
+import yfinance as yf
 import pandas as pd
 from datetime import datetime, timezone, timedelta
 
@@ -60,24 +61,36 @@ def get_nifty_expiry_and_tokens():
     df_curr["strike_num"] = df_curr["strike"].astype(float) / 100.0
     return exp_str, df_curr
 
+def get_nifty_spot(headers):
+    # 1. Try Angel One Market Quote API first
+    try:
+        spot_payload = {"mode": "LTP", "exchangeTokens": {"NSE": ["99926000"]}}
+        spot_res = requests.post(f"{BASE_URL}/rest/secure/angelbroking/market/v1/quote/", json=spot_payload, headers=headers, timeout=10).json()
+        if isinstance(spot_res.get("data"), dict) and spot_res["data"].get("fetched"):
+            return float(spot_res["data"]["fetched"][0]["ltp"])
+    except Exception:
+        pass
+    # 2. Reliable Fallback via Yahoo Finance (^NSEI)
+    hist = yf.Ticker("^NSEI").history(period="1d", interval="1m")
+    return round(float(hist["Close"].iloc[-1]), 2)
+
 def record_snapshot(headers, exp_str, df_tokens):
     ts = now_ist()
     ts_str = ts.strftime("%Y-%m-%d %H:%M:%S")
 
-    # 1. Nifty 50 Spot Price via Market Quote API (NSE Token: 99926000)
-    spot_payload = {"mode": "LTP", "exchangeTokens": {"NSE": ["99926000"]}}
-    spot_res = requests.post(f"{BASE_URL}/rest/secure/angelbroking/market/v1/quote/", json=spot_payload, headers=headers, timeout=15).json()
-    spot = float(spot_res["data"]["fetched"][0]["ltp"])
+    spot = get_nifty_spot(headers)
     atm = round(spot / 50) * 50
 
     # 2. Option Greek & IV API
     gk_payload = {"name": "NIFTY", "expirydate": exp_str}
     greek_res = requests.post(f"{BASE_URL}/rest/secure/angelbroking/marketData/v1/optionGreek", json=gk_payload, headers=headers, timeout=15).json()
     greek_map = {}
-    if greek_res.get("status") and greek_res.get("data"):
+    if isinstance(greek_res.get("data"), list):
         for g in greek_res["data"]:
             key = (float(g["strikePrice"]), g["optionType"].upper())
             greek_map[key] = g
+    else:
+        print("Greek API response:", greek_res)
 
     # 3. Live Market Data (LTP, OI, Net Chg OI, Volume) for ATM +/- 500 Strikes
     sub = df_tokens[(df_tokens["strike_num"] >= atm - 500) & (df_tokens["strike_num"] <= atm + 500)].copy()
@@ -89,9 +102,11 @@ def record_snapshot(headers, exp_str, df_tokens):
         batch = nfo_tokens[i:i+50]
         md_payload = {"mode": "FULL", "exchangeTokens": {"NFO": batch}}
         md_res = requests.post(f"{BASE_URL}/rest/secure/angelbroking/market/v1/quote/", json=md_payload, headers=headers, timeout=15).json()
-        if md_res.get("status") and md_res.get("data") and md_res["data"].get("fetched"):
+        if isinstance(md_res.get("data"), dict) and md_res["data"].get("fetched"):
             for item in md_res["data"]["fetched"]:
                 market_map[str(item["symbolToken"])] = item
+        else:
+            print("Quote API response:", md_res)
         time.sleep(0.35)
 
     rows = []
