@@ -4,9 +4,9 @@ import pyotp
 import requests
 import pandas as pd
 from datetime import datetime, timezone, timedelta
-from SmartApi import SmartConnect
 
 IST = timezone(timedelta(hours=5, minutes=30))
+BASE_URL = "https://angelone.in"
 
 def now_ist():
     return datetime.now(IST)
@@ -23,15 +23,31 @@ def angel_login():
     mpin = os.environ["ANGEL_MPIN"].strip()
     totp_secret = os.environ["ANGEL_TOTP_SECRET"].strip()
 
-    obj = SmartConnect(api_key=api_key)
     totp = pyotp.TOTP(totp_secret).now()
-    session = obj.generateSession(client_id, mpin, totp)
-    if not session.get("status"):
-        raise RuntimeError(f"Angel One Login Failed: {session}")
-    return obj
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-UserType": "USER",
+        "X-SourceID": "WEB",
+        "X-ClientLocalIP": "127.0.0.1",
+        "X-ClientPublicIP": "127.0.0.1",
+        "X-MACAddress": "00:00:00:00:00:00",
+        "X-PrivateKey": api_key
+    }
+    payload = {
+        "clientcode": client_id,
+        "password": mpin,
+        "totp": totp
+    }
+    res = requests.post(f"{BASE_URL}/rest/auth/angelbroking/user/v1/loginByPassword", json=payload, headers=headers, timeout=20).json()
+    if not res.get("status"):
+        raise RuntimeError(f"Angel One Login Failed: {res}")
+    jwt_token = res["data"]["jwtToken"]
+    headers["Authorization"] = f"Bearer {jwt_token}"
+    return headers
 
 def get_nifty_expiry_and_tokens():
-    url = "https://angelbroking.com"
+    url = "https://angelone.in"
     res = requests.get(url, timeout=30).json()
     df_m = pd.DataFrame(res)
     df_n = df_m[(df_m["name"] == "NIFTY") & (df_m["instrumenttype"] == "OPTIDX")].copy()
@@ -44,21 +60,26 @@ def get_nifty_expiry_and_tokens():
     df_curr["strike_num"] = df_curr["strike"].astype(float) / 100.0
     return exp_str, df_curr
 
-def record_snapshot(obj, exp_str, df_tokens):
+def record_snapshot(headers, exp_str, df_tokens):
     ts = now_ist()
     ts_str = ts.strftime("%Y-%m-%d %H:%M:%S")
 
-    spot_res = obj.ltpData("NSE", "Nifty 50", "99926000")
+    # 1. Nifty 50 Spot Price (NSE Token: 99926000)
+    ltp_payload = {"exchange": "NSE", "tradingsymbol": "Nifty 50", "symboltoken": "99926000"}
+    spot_res = requests.post(f"{BASE_URL}/order-service/rest/secure/angelbroking/order/v1/getLtpData", json=ltp_payload, headers=headers, timeout=15).json()
     spot = float(spot_res["data"]["ltp"])
     atm = round(spot / 50) * 50
 
-    greek_res = obj.optionGreek({"name": "NIFTY", "expirydate": exp_str})
+    # 2. Option Greek & IV API
+    gk_payload = {"name": "NIFTY", "expirydate": exp_str}
+    greek_res = requests.post(f"{BASE_URL}/rest/secure/angelbroking/marketData/v1/optionGreek", json=gk_payload, headers=headers, timeout=15).json()
     greek_map = {}
     if greek_res.get("status") and greek_res.get("data"):
         for g in greek_res["data"]:
             key = (float(g["strikePrice"]), g["optionType"].upper())
             greek_map[key] = g
 
+    # 3. Live Market Data (LTP, OI, Net Chg OI, Volume) for ATM +/- 500 Strikes
     sub = df_tokens[(df_tokens["strike_num"] >= atm - 500) & (df_tokens["strike_num"] <= atm + 500)].copy()
     sub["opt_type"] = sub["symbol"].str[-2:]
     nfo_tokens = sub["token"].tolist()
@@ -66,7 +87,8 @@ def record_snapshot(obj, exp_str, df_tokens):
     market_map = {}
     for i in range(0, len(nfo_tokens), 50):
         batch = nfo_tokens[i:i+50]
-        md_res = obj.getMarketData("FULL", {"NFO": batch})
+        md_payload = {"mode": "FULL", "exchangeTokens": {"NFO": batch}}
+        md_res = requests.post(f"{BASE_URL}/rest/secure/angelbroking/market/v1/quote/", json=md_payload, headers=headers, timeout=15).json()
         if md_res.get("status") and md_res.get("data") and md_res["data"].get("fetched"):
             for item in md_res["data"]["fetched"]:
                 market_map[str(item["symbolToken"])] = item
@@ -106,13 +128,13 @@ def record_snapshot(obj, exp_str, df_tokens):
         print(f"[{ts_str}] Angel One Saved {len(df_out)} rows | Spot: {spot} | Expiry: {exp_str}")
 
 def main():
-    obj = angel_login()
+    headers = angel_login()
     exp_str, df_tokens = get_nifty_expiry_and_tokens()
-    print(f"Angel One Connected | Active Expiry: {exp_str}")
+    print(f"Angel One Connected (angelone.in) | Active Expiry: {exp_str}")
 
     if not is_market_open(now_ist()):
         print("Outside market hours — running single test snapshot...")
-        record_snapshot(obj, exp_str, df_tokens)
+        record_snapshot(headers, exp_str, df_tokens)
         return
 
     last_slot = None
@@ -122,12 +144,12 @@ def main():
             slot = dt.strftime("%Y-%m-%d %H:%M")
             if slot != last_slot:
                 try:
-                    record_snapshot(obj, exp_str, df_tokens)
+                    record_snapshot(headers, exp_str, df_tokens)
                     last_slot = slot
                 except Exception as e:
                     print("Snapshot error:", e)
                     time.sleep(3)
-                    obj = angel_login()
+                    headers = angel_login()
         time.sleep(10)
 
 if __name__ == "__main__":
