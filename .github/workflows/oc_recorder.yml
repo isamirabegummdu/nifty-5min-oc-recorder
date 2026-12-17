@@ -24,14 +24,20 @@ jobs:
 
       - name: Install Libraries
         run: |
-          pip install requests pandas scipy numpy yfinance
+          pip install requests pandas scipy numpy yfinance pyotp smartapi-python
 
       - name: Run 5-Min Option Chain & Signal Engine
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+          ANGEL_CLIENT_ID: ${{ secrets.ANGEL_CLIENT_ID }}
+          ANGEL_MPIN: ${{ secrets.ANGEL_MPIN }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
         run: |
-          python record_oc.py
+          python record_oc.py &
+          python angel_oc_recorder.py &
+          wait
 
       - name: Save CSV Data to GitHub
         if: always()
