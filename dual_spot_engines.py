@@ -24,7 +24,8 @@ def send_tg(chat_id, msg):
     base = "https://api.telegram." + f"org/bot{TG_TOKEN}"
     for cid in [c.strip() for c in chat_id.split(",") if c.strip()]:
         try:
-            requests.post(f"{base}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML"}, timeout=10)
+            r = requests.post(f"{base}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML"}, timeout=10).json()
+            print(f"TG send ({cid}):", r.get("ok"), r.get("description", ""))
         except Exception as e:
             print(f"TG Error ({cid}):", e)
 
@@ -417,7 +418,6 @@ def main():
     now = now_ist()
     d_str = str(now.date())
 
-    # புதிய நாள் என்றால் அன்றைய டிரேடு பட்டியலை ரீசெட் செய்தல்
     if state.get("active_date") != d_str:
         state["active_date"] = d_str
         state["today_intra_trades"] = []
@@ -430,6 +430,8 @@ def main():
 
     if not is_market_open(now):
         print("Outside market hours — running single verification cycle...")
+        send_tg(TG_INTRA_ID, "✅ <b>TEST CONNECTION OK:</b> Intraday Signal Engine Ready for Live Market!")
+        send_tg(TG_SWING_ID, "✅ <b>TEST CONNECTION OK:</b> Positional Swing Engine Ready for Live Market!")
         spot = get_live_spot_price(headers)
         df = fetch_5m_nifty_df(spot)
         if not df.empty:
@@ -437,7 +439,6 @@ def main():
             swing_engine.process(df, now)
         return
 
-    # காலை 12:00 PM-க்கு முன் மட்டுமே Engine Start மெசேஜ் அனுப்புதல்
     if now.hour < 12:
         send_tg(TG_INTRA_ID, "🚀 <b>INTRADAY SIGNAL ENGINE STARTED</b> | Market Live Monitoring Active.")
         send_tg(TG_SWING_ID, "🚀 <b>POSITIONAL SWING ENGINE STARTED</b> | Market Live Monitoring Active.")
@@ -463,7 +464,6 @@ def main():
                     headers = angel_login()
         time.sleep(10)
 
-    # மாலை 3:15 PM-க்குப் பிறகு மட்டுமே EOD Summary + Cumulative PnL + Engine Closed அனுப்புதல்
     if now_ist().hour >= 15:
         send_tg(TG_INTRA_ID, format_eod_report("INTRADAY ENGINE", state["today_intra_trades"], state["intra_history"]))
         send_tg(TG_INTRA_ID, "🏁 <b>INTRADAY SIGNAL ENGINE CLOSED</b> | See you next trading session.")
