@@ -47,7 +47,10 @@ def load_state():
     return {
         "intra_history": [],
         "swing_history": [],
-        "swing_pos": None
+        "swing_pos": None,
+        "today_intra_trades": [],
+        "today_swing_trades": [],
+        "active_date": ""
     }
 
 def save_state(st):
@@ -127,7 +130,6 @@ def format_eod_report(engine_name, today_trades, all_history):
 class IntradaySpotEngine:
     def __init__(self, state):
         self.state = state
-        self.today_trades = []
         self.sent_keys = set()
 
     def process(self, df, dt):
@@ -275,7 +277,7 @@ class IntradaySpotEngine:
                     if is_last and "CLOSE" not in self.sent_keys:
                         self.sent_keys.add("CLOSE")
                         rec = {"date": str(today_date), "pts": round(realized_pts, 2), "pct": round(realized_pct, 3)}
-                        self.today_trades.append(rec)
+                        self.state["today_intra_trades"].append(rec)
                         self.state["intra_history"].append(rec)
                         save_state(self.state)
                         send_tg(TG_INTRA_ID,
@@ -308,7 +310,7 @@ class IntradaySpotEngine:
                     if is_last and "CLOSE" not in self.sent_keys:
                         self.sent_keys.add("CLOSE")
                         rec = {"date": str(today_date), "pts": round(realized_pts, 2), "pct": round(realized_pct, 3)}
-                        self.today_trades.append(rec)
+                        self.state["today_intra_trades"].append(rec)
                         self.state["intra_history"].append(rec)
                         save_state(self.state)
                         send_tg(TG_INTRA_ID,
@@ -320,7 +322,6 @@ class IntradaySpotEngine:
 class PositionalSwingEngine:
     def __init__(self, state):
         self.state = state
-        self.today_trades = []
         self.sent_keys = set()
 
     def process(self, df, dt):
@@ -360,7 +361,7 @@ class PositionalSwingEngine:
                     net_pts = ex_px - pos["entry"]
                     net_pct = ((net_pts / pos["entry"]) * 100.0) - 0.05
                     rec = {"date": str(dt.date()), "pts": round(net_pts, 2), "pct": round(net_pct, 3)}
-                    self.today_trades.append(rec)
+                    self.state["today_swing_trades"].append(rec)
                     self.state["swing_history"].append(rec)
                     self.state["swing_pos"] = None
                     save_state(self.state)
@@ -413,11 +414,20 @@ class PositionalSwingEngine:
 
 def main():
     state = load_state()
+    now = now_ist()
+    d_str = str(now.date())
+
+    # புதிய நாள் என்றால் அன்றைய டிரேடு பட்டியலை ரீசெட் செய்தல்
+    if state.get("active_date") != d_str:
+        state["active_date"] = d_str
+        state["today_intra_trades"] = []
+        state["today_swing_trades"] = []
+        save_state(state)
+
     headers = angel_login()
     intra_engine = IntradaySpotEngine(state)
     swing_engine = PositionalSwingEngine(state)
 
-    now = now_ist()
     if not is_market_open(now):
         print("Outside market hours — running single verification cycle...")
         spot = get_live_spot_price(headers)
@@ -427,11 +437,15 @@ def main():
             swing_engine.process(df, now)
         return
 
-    send_tg(TG_INTRA_ID, "🚀 <b>INTRADAY SIGNAL ENGINE STARTED</b> | Market Live Monitoring Active.")
-    send_tg(TG_SWING_ID, "🚀 <b>POSITIONAL SWING ENGINE STARTED</b> | Market Live Monitoring Active.")
+    # காலை 12:00 PM-க்கு முன் மட்டுமே Engine Start மெசேஜ் அனுப்புதல்
+    if now.hour < 12:
+        send_tg(TG_INTRA_ID, "🚀 <b>INTRADAY SIGNAL ENGINE STARTED</b> | Market Live Monitoring Active.")
+        send_tg(TG_SWING_ID, "🚀 <b>POSITIONAL SWING ENGINE STARTED</b> | Market Live Monitoring Active.")
+
+    session_end = now.replace(hour=12, minute=28, second=0, microsecond=0) if now.hour < 12 else now.replace(hour=15, minute=31, second=0, microsecond=0)
 
     last_slot = None
-    while is_market_open(now_ist()):
+    while now_ist() <= session_end:
         dt = now_ist()
         if dt.minute % 5 == 0:
             slot = dt.strftime("%Y-%m-%d %H:%M")
@@ -449,11 +463,13 @@ def main():
                     headers = angel_login()
         time.sleep(10)
 
-    send_tg(TG_INTRA_ID, format_eod_report("INTRADAY ENGINE", intra_engine.today_trades, state["intra_history"]))
-    send_tg(TG_INTRA_ID, "🏁 <b>INTRADAY SIGNAL ENGINE CLOSED</b> | See you next trading session.")
+    # மாலை 3:15 PM-க்குப் பிறகு மட்டுமே EOD Summary + Cumulative PnL + Engine Closed அனுப்புதல்
+    if now_ist().hour >= 15:
+        send_tg(TG_INTRA_ID, format_eod_report("INTRADAY ENGINE", state["today_intra_trades"], state["intra_history"]))
+        send_tg(TG_INTRA_ID, "🏁 <b>INTRADAY SIGNAL ENGINE CLOSED</b> | See you next trading session.")
 
-    send_tg(TG_SWING_ID, format_eod_report("SWING ENGINE", swing_engine.today_trades, state["swing_history"]))
-    send_tg(TG_SWING_ID, "🏁 <b>POSITIONAL SWING ENGINE CLOSED</b> | Active swing positions remain protected.")
+        send_tg(TG_SWING_ID, format_eod_report("SWING ENGINE", state["today_swing_trades"], state["swing_history"]))
+        send_tg(TG_SWING_ID, "🏁 <b>POSITIONAL SWING ENGINE CLOSED</b> | Active swing positions remain protected.")
 
 if __name__ == "__main__":
     main()
