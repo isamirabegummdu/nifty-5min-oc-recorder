@@ -26,10 +26,12 @@ jobs:
         run: |
           pip install requests pandas scipy numpy yfinance pyotp smartapi-python logzero websocket-client
 
-      - name: Run 5-Min Option Chain & Signal Engine
+      - name: Run 5-Min Option Chain & Dual Signal Engines
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_INTRADAY_CHAT_ID: ${{ secrets.TG_INTRADAY_CHAT_ID }}
+          TG_SWING_CHAT_ID: ${{ secrets.TG_SWING_CHAT_ID }}
           ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
           ANGEL_CLIENT_ID: ${{ secrets.ANGEL_CLIENT_ID }}
           ANGEL_MPIN: ${{ secrets.ANGEL_MPIN }}
@@ -37,13 +39,14 @@ jobs:
         run: |
           python record_oc.py &
           python angel_oc_recorder.py &
+          python dual_spot_engines.py &
           wait
 
-      - name: Save CSV Data to GitHub
+      - name: Save CSV & Engine State Data to GitHub
         if: always()
         run: |
           mkdir -p option_chain_data
           git config --local user.email "action@github.com"
           git config --local user.name "OC Recorder Bot"
-          git add option_chain_data/
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Add Nifty 5-min OC data" && git push)
+          git add option_chain_data/ engine_state.json || git add option_chain_data/
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Add Nifty 5-min OC & Engine State data" && git push)
