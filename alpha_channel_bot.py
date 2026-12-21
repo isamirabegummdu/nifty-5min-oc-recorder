@@ -30,7 +30,8 @@ def send_to_alpha_channel(message):
     if not TELEGRAM_BOT_TOKEN or not TG_ALPHA_CHANNEL_ID:
         print("Missing TELEGRAM_BOT_TOKEN or TG_ALPHA_CHANNEL_ID")
         return
-    url = f"https://telegram.org{TELEGRAM_BOT_TOKEN}/sendMessage"
+        base = "https://telegram.org"
+    url = f"{base}/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     payload = {
         "chat_id": TG_ALPHA_CHANNEL_ID,
         "text": message,
