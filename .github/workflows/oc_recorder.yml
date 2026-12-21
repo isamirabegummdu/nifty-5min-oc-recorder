@@ -2,8 +2,8 @@ name: Nifty 5-Min Option Chain Recorder
 
 on:
   schedule:
-    - cron: '40 3 * * 1-5'  # Session 1: காலை 9:10 AM (IST)
-    - cron: '0 7 * * 1-5'   # Session 2: மதியம் 12:30 PM (IST)
+    - cron: '40 3 * * 1-5'  # Session 1: காலை 9:10 AM IST (12:25 PM-க்கு சேமித்து முடியும்)
+    - cron: '0 7 * * 1-5'   # Session 2: மதியம் 12:30 PM IST (3:45 PM-க்கு சேமித்து முடியும்)
   workflow_dispatch:
 
 permissions:
@@ -12,10 +12,12 @@ permissions:
 jobs:
   record-oc:
     runs-on: ubuntu-latest
-    timeout-minutes: 210
+    timeout-minutes: 195 # 12:30 PM அமர்வுடன் மோதாமல் இருக்க சரியாக 195 நிமிடங்களில் முடியும்
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -26,7 +28,7 @@ jobs:
         run: |
           pip install requests pandas scipy numpy yfinance pyotp smartapi-python logzero websocket-client pytz
 
-      - name: Run 5-Min Option Chain & Dual Signal Engines
+      - name: Run 5-Min Option Chain & All Signal Engines
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -38,16 +40,40 @@ jobs:
           ANGEL_MPIN: ${{ secrets.ANGEL_MPIN }}
           ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
         run: |
+          mkdir -p option_chain_data journal
           python record_oc.py &
           python angel_oc_recorder.py &
           python dual_spot_engines.py &
           python alpha_channel_bot.py &
           wait
-      - name: Save CSV & Engine State Data to GitHub
+
+      - name: Bulletproof Save Options CSV & State to GitHub (Auto-Retry)
         if: always()
         run: |
           mkdir -p option_chain_data journal
           git config --local user.email "action@github.com"
           git config --local user.name "OC Recorder Bot"
           git add option_chain_data/ engine_state.json alpha_channel_state.json journal/ || git add option_chain_data/
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Add Nifty 5-min OC & Engine State data" && git pull --rebase && git push)
+          
+          if ! git diff --staged --quiet; then
+            git commit -m "Auto-Save Nifty Options Data & State [$(date +'%Y-%m-%d %H:%M')]"
+            for i in 1 2 3; do
+              git pull --rebase origin main && git push origin main && break
+              echo "Push conflict detected, retrying ($i/3)..."
+              sleep 3
+            done
+          else
+            echo "No new changes to commit."
+          fi
+
+      - name: Cloud Artifact Backup (30-Day Safety Vault)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nifty-options-backup-${{ github.run_id }}
+          path: |
+            option_chain_data/
+            journal/
+            alpha_channel_state.json
+          retention-days: 30
+          if-no-files-found: ignore
