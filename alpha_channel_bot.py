@@ -456,8 +456,18 @@ if __name__ == "__main__":
             print("Loop Error:", e)
             
         st = load_state()
-        if curr_mins >= 935 and st.get("eod_report_sent", False):
-            print("EOD Journal Report Sent. Exiting cleanly for the day.")
+        # மார்க்கெட் நேரம் முடிந்த பிறகோ (3:35 PM+) அல்லது இரவு நேர டெஸ்டிங்கின் போதோ உடனே வெளியேறுதல்
+        if curr_mins >= 935 or curr_mins < 550:
+            if not st.get("test_ping_sent", False):
+                send_to_alpha_channel(
+                    "✅ *3-ENGINE ALPHA CHANNEL CONNECTED!*\n"
+                    f"• Date: `{now_ist.strftime('%Y-%m-%d %H:%M IST')}`\n"
+                    "• Status: `Live Signals + 3:30 PM Daily Journal Active`\n"
+                    "• Engines: `Mod-A (15m ORB) + Mod-C (1Hr IB) + Engine-2 (Swing)`"
+                )
+                st["test_ping_sent"] = True
+                save_state(st)
+            print("Outside market hours / EOD completed. Exiting cleanly.")
             break
             
         if (time.time() - start_ts) > (205 * 60):
