@@ -43,7 +43,6 @@ jobs:
           python dual_spot_engines.py &
           python alpha_channel_bot.py &
           wait
-
       - name: Save CSV & Engine State Data to GitHub
         if: always()
         run: |
@@ -51,4 +50,4 @@ jobs:
           git config --local user.email "action@github.com"
           git config --local user.name "OC Recorder Bot"
           git add option_chain_data/ engine_state.json alpha_channel_state.json journal/ || git add option_chain_data/
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Add Nifty 5-min OC & Engine State data" && git push)
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Add Nifty 5-min OC & Engine State data" && git pull --rebase && git push)
