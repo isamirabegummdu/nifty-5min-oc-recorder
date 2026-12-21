@@ -24,7 +24,7 @@ jobs:
 
       - name: Install Libraries
         run: |
-          pip install requests pandas scipy numpy yfinance pyotp smartapi-python logzero websocket-client
+          pip install requests pandas scipy numpy yfinance pyotp smartapi-python logzero websocket-client pytz
 
       - name: Run 5-Min Option Chain & Dual Signal Engines
         env:
@@ -32,6 +32,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TG_INTRADAY_CHAT_ID: ${{ secrets.TG_INTRADAY_CHAT_ID }}
           TG_SWING_CHAT_ID: ${{ secrets.TG_SWING_CHAT_ID }}
+          TG_ALPHA_CHANNEL_ID: ${{ secrets.TG_ALPHA_CHANNEL_ID }}
           ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
           ANGEL_CLIENT_ID: ${{ secrets.ANGEL_CLIENT_ID }}
           ANGEL_MPIN: ${{ secrets.ANGEL_MPIN }}
@@ -40,13 +41,14 @@ jobs:
           python record_oc.py &
           python angel_oc_recorder.py &
           python dual_spot_engines.py &
+          python alpha_channel_bot.py &
           wait
 
       - name: Save CSV & Engine State Data to GitHub
         if: always()
         run: |
-          mkdir -p option_chain_data
+          mkdir -p option_chain_data journal
           git config --local user.email "action@github.com"
           git config --local user.name "OC Recorder Bot"
-          git add option_chain_data/ engine_state.json || git add option_chain_data/
+          git add option_chain_data/ engine_state.json alpha_channel_state.json journal/ || git add option_chain_data/
           git diff --quiet && git diff --staged --quiet || (git commit -m "Add Nifty 5-min OC & Engine State data" && git push)
