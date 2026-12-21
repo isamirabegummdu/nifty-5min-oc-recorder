@@ -1,6 +1,7 @@
 import os
 import glob
 import json
+import time
 import requests
 import pandas as pd
 import numpy as np
@@ -11,15 +12,13 @@ import pytz
 # 1. ISOLATED CONFIGURATION (உங்கள் பழைய சிஸ்டத்தைத் தொடாது!)
 # ==============================================================================
 IST = pytz.timezone("Asia/Kolkata")
-NOW_IST = datetime.now(IST)
-CURR_MINS = NOW_IST.hour * 60 + NOW_IST.minute
 
-TELEGRAM_BOT_TOKEN   = os.environ.get("TELEGRAM_BOT_TOKEN")
-TG_ALPHA_CHANNEL_ID  = os.environ.get("TG_ALPHA_CHANNEL_ID")
+TELEGRAM_BOT_TOKEN  = os.environ.get("TELEGRAM_BOT_TOKEN")
+TG_ALPHA_CHANNEL_ID = os.environ.get("TG_ALPHA_CHANNEL_ID")
 
-OC_DATA_DIR   = "option_chain_data"
-STATE_FILE    = "alpha_channel_state.json"           # முற்றிலும் தனி State ஃபைல்
-JOURNAL_FILE  = "journal/alpha_channel_journal.csv"  # முற்றிலும் தனி Journal CSV
+OC_DATA_DIR  = "option_chain_data"
+STATE_FILE   = "alpha_channel_state.json"           # முற்றிலும் தனி State ஃபைல்
+JOURNAL_FILE = "journal/alpha_channel_journal.csv"  # முற்றிலும் தனி Journal CSV
 
 INITIAL_CAPITAL = 100000.0
 LOT_SIZE        = 75
@@ -71,9 +70,14 @@ def load_market_data():
     raw.sort_values('datetime', inplace=True)
     
     spot_candidates = [c for c in raw.columns if c in ['spot', 'spot_price', 'underlying', 'nifty_spot', 'close']]
+    if not spot_candidates:
+        return None, None
     spot_col = spot_candidates[0]
     
     spot_series = raw.groupby('datetime')[spot_col].first().between_time('09:15', '15:29')
+    if spot_series.empty:
+        return None, None
+        
     df_5m = spot_series.resample('5min', origin='start_day', offset='15min').ohlc().dropna()
     df_5m['date_str'] = df_5m.index.strftime('%Y-%m-%d')
     df_5m['time_mins'] = df_5m.index.hour * 60 + df_5m.index.minute
@@ -148,7 +152,7 @@ def save_state(state):
 # ==============================================================================
 # 3. LIVE SIGNALS + EOD TRADING JOURNAL TO NEW CHANNEL
 # ==============================================================================
-def run_alpha_channel_bot():
+def run_alpha_channel_bot(curr_mins):
     df_5m, raw_oc = load_market_data()
     if df_5m is None or df_5m.empty:
         return
@@ -328,7 +332,7 @@ def run_alpha_channel_bot():
                 })
                 act_sw = None
                 break
-        if act_sw is not None and CURR_MINS >= 925:
+        if act_sw is not None and curr_mins >= 925:
             act_sw["bars_before_today"] = act_sw["bars_held"]
         state["active_swing"] = act_sw
 
@@ -377,7 +381,7 @@ def run_alpha_channel_bot():
                 boPendIdx = -1
 
     # --- END OF DAY (3:30 PM+) PORTFOLIO REPORT TO NEW CHANNEL ---
-    if CURR_MINS >= 930 and not state.get("eod_report_sent", False):
+    if curr_mins >= 930 and not state.get("eod_report_sent", False):
         if os.path.exists(JOURNAL_FILE):
             hist_df = pd.read_csv(JOURNAL_FILE)
             hist_df = hist_df[hist_df["Date"] != active_date]
@@ -426,7 +430,7 @@ def run_alpha_channel_bot():
         report += "\n━━━━━━━━━━━━━━━━━━━━━━\n"
         report += f"💰 *TODAY'S NET P&L:* `₹{today_pnl:+,.2f}`\n"
         report += "━━━━━━━━━━━━━━━━━━━━━━\n"
-        report += "📈 *OVERALL PORTFOLIO GROWTH:*\n"
+        report += "📈 *CUMULATIVE PORTFOLIO PERFORMANCE:*\n"
         report += f"• Initial Capital  : `₹{INITIAL_CAPITAL:,.0f}`\n"
         report += f"• Current Capital  : *₹{curr_cap:,.2f}* (`{ret_pct:+.2f}%`)\n"
         report += f"• Total Trades     : `{total_tr}` | Win Rate: `{wr:.2f}%`\n"
@@ -438,4 +442,25 @@ def run_alpha_channel_bot():
     save_state(state)
 
 if __name__ == "__main__":
-    run_alpha_channel_bot()
+    print("Starting 3-Engine ALPHA Live Channel Bot & Journal Loop...")
+    start_ts = time.time()
+    
+    while True:
+        now_ist = datetime.now(IST)
+        curr_mins = now_ist.hour * 60 + now_ist.minute
+        
+        try:
+            run_alpha_channel_bot(curr_mins)
+        except Exception as e:
+            print("Loop Error:", e)
+            
+        st = load_state()
+        if curr_mins >= 935 and st.get("eod_report_sent", False):
+            print("EOD Journal Report Sent. Exiting cleanly for the day.")
+            break
+            
+        if (time.time() - start_ts) > (205 * 60):
+            print("Session timeout reached. Handing over to next scheduled session.")
+            break
+            
+        time.sleep(30)
