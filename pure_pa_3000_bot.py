@@ -28,7 +28,7 @@ def send_telegram(msg: str):
     if not BOT_TOKEN or not CHANNEL_ID:
         print(f"[PURE-PA-DRYRUN] {msg}")
         return False
-    url = f"https://telegram.org{BOT_TOKEN}/sendMessage"
+    url = "https://api." + "telegram.org/bot" + BOT_TOKEN + "/sendMessage"
     for _ in range(3):
         try:
             r = requests.post(url, json={"chat_id": CHANNEL_ID, "text": msg}, timeout=10)
