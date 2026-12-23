@@ -26,17 +26,19 @@ TOTP_SECRET = os.environ.get("ANGEL_TOTP_SECRET", "")
 
 def send_telegram(msg: str):
     if not BOT_TOKEN or not CHANNEL_ID:
-        print(f"[TG-DRYRUN] {msg}")
-        return
+        print(f"[PURE-PA-DRYRUN] {msg}")
+        return False
     url = f"https://telegram.org{BOT_TOKEN}/sendMessage"
     for _ in range(3):
         try:
             r = requests.post(url, json={"chat_id": CHANNEL_ID, "text": msg}, timeout=10)
+            print(f"[PURE-PA TG SEND]: {r.status_code == 200} (Status: {r.status_code})")
             if r.status_code == 200:
-                break
+                return True
         except Exception as e:
             print("Telegram error:", e)
             time.sleep(2)
+    return False
 
 def load_state():
     default_state = {
@@ -62,7 +64,6 @@ def load_state():
         "full_risk": 0.0,
         "peak_fav": 0.0,
         "trail_started": False,
-        "pre_alert_sent": False,
         "last_processed_bar": "",
         "today_net_pts": 0.0,
         "today_net_pct": 0.0,
@@ -100,7 +101,6 @@ def get_angel_session():
 
 def fetch_nifty_5m_bars(smartApi):
     now_ist = datetime.now(IST)
-    # Primary: Angel One SmartAPI NIFTY 50 Spot (Token 99926000 on NSE)
     if smartApi:
         try:
             from_dt = (now_ist - pd.Timedelta(days=4)).strftime("%Y-%m-%d 09:15")
@@ -121,7 +121,6 @@ def fetch_nifty_5m_bars(smartApi):
         except Exception as e:
             print("SmartAPI Candle Fallback to yfinance:", e)
 
-    # Fallback: Yahoo Finance ^NSEI 5m
     yf_df = yf.download("^NSEI", period="5d", interval="5m", progress=False)
     if isinstance(yf_df.columns, pd.MultiIndex):
         yf_df.columns = [c[0].lower() for c in yf_df.columns]
@@ -140,13 +139,11 @@ def process_latest_bar():
         return
 
     now_ist = datetime.now(IST)
-    # Only process completed 5-min candles (exclude currently forming bar)
     cur_slot = now_ist.replace(minute=(now_ist.minute // 5) * 5, second=0, microsecond=0).replace(tzinfo=None)
     df = df[df["dt"] < cur_slot].reset_index(drop=True)
     if len(df) < 25:
         return
 
-    # Compute ATR(14) & Relative Pressure(20)
     tr = pd.concat([
         df["high"] - df["low"],
         (df["high"] - df["close"].shift(1)).abs(),
@@ -165,13 +162,12 @@ def process_latest_bar():
     if bar_str == st["last_processed_bar"]:
         return
 
-    # New Day Reset
     if day_str != st["current_day"]:
         st.update({
             "current_day": day_str, "trades_today": 0, "or_high": -1.0, "or_low": 1e9,
             "bull_state": 0, "bull_swing_high": -1.0, "minor_swing_low": 1e9, "bull_sweep_low": 1e9, "bull_bars_in_sweep": 0,
             "bear_state": 0, "bear_swing_low": 1e9, "minor_swing_high": -1.0, "bear_sweep_high": -1.0, "bear_bars_in_sweep": 0,
-            "active_dir": 0, "trail_started": False, "pre_alert_sent": False,
+            "active_dir": 0, "trail_started": False,
             "today_net_pts": 0.0, "today_net_pct": 0.0, "today_wins": 0, "today_losses": 0, "eod_report_sent": False
         })
 
@@ -181,7 +177,6 @@ def process_latest_bar():
     c_rng = max(h - l, 0.05)
     body_ratio = abs(o - c) / c_rng
 
-    # 9:15 AM Opening Range Bar
     if t_mins == 555:
         st["or_high"] = h
         st["or_low"]  = l
@@ -189,9 +184,7 @@ def process_latest_bar():
         save_state(st)
         return
 
-    # ---------------------------------------------------------
-    # 1. MANAGE OPEN POSITION (CHANDELIER TRAIL + EXITS)
-    # ---------------------------------------------------------
+    # 1. MANAGE OPEN POSITION
     if st["active_dir"] == 1:
         st["peak_fav"] = max(st["peak_fav"], h)
         est_cost = 2.0 + (st["active_entry"] * 0.00036)
@@ -344,15 +337,12 @@ def process_latest_bar():
                     f"Min Locked Profit: +{locked:.2f} pts"
                 )
 
-    # ---------------------------------------------------------
-    # 2. PRE-ALERTS & NEW ORDER ENTRIES (ZERO-INDICATOR PURE PA)
-    # ---------------------------------------------------------
+    # 2. PRE-ALERTS & ORDER ENTRIES
     is_lunch = (750 <= t_mins < 780)
     is_aft   = (t_mins >= 780)
     bar_idx  = len(df) - 1
 
     if st["active_dir"] == 0 and 560 <= t_mins <= 870 and (not is_lunch) and st["trades_today"] < 2 and st["or_high"] > 0:
-        # BUY ENGINE
         bull_rec_ok = (body_ratio >= 0.50 and c_rng >= 0.85 * atr14 and cr > 0.60 and c > o)
         if st["bull_state"] == 0:
             if h > st["or_high"]:
@@ -404,7 +394,6 @@ def process_latest_bar():
                             f"Ref Target (2.5R): {ref_tp:.2f}"
                         )
 
-        # SELL ENGINE
         if st["active_dir"] == 0:
             bear_rec_ok = (body_ratio >= 0.65 and c_rng >= 1.15 * atr14 and cr < 0.40 and c < o)
             if st["bear_state"] == 0:
@@ -455,9 +444,7 @@ def process_latest_bar():
                             f"Ref Target (2.5R): {ref_tp:.2f}"
                         )
 
-    # ---------------------------------------------------------
-    # 3. 3:20 PM END-OF-DAY & CUMULATIVE RETURN REPORT
-    # ---------------------------------------------------------
+    # 3. 3:20 PM EOD REPORT
     if t_mins >= 920 and not st["eod_report_sent"]:
         st["eod_report_sent"] = True
         d_icon = "📈" if st["today_net_pts"] > 0 else ("📉" if st["today_net_pts"] < 0 else "➖")
@@ -476,13 +463,28 @@ def process_latest_bar():
 
 if __name__ == "__main__":
     print("🚀 Starting Pure PA 3,036% Telegram Bot Engine...")
-    while True:
-        now = datetime.now(IST)
-        if now.hour == 15 and now.minute >= 30:
-            print("Market closed (3:30 PM IST). Exiting cleanly.")
-            break
-        try:
-            process_latest_bar()
-        except Exception as e:
-            print("Loop error:", e)
-        time.sleep(20) # Checks every 20 seconds for newly completed 5-min bar
+    now = datetime.now(IST)
+    cur_mins = now.hour * 60 + now.minute
+    is_weekday = now.weekday() < 5
+    is_market_hours = is_weekday and (550 <= cur_mins <= 930)
+
+    if not is_market_hours:
+        print("Outside market hours — sending verification check to Pure PA channel...")
+        st = load_state()
+        save_state(st)
+        send_telegram(
+            f"✅ PURE PA 3,036% BOT VERIFIED & ONLINE!\n"
+            f"Time: {now.strftime('%Y-%m-%d %H:%M IST')} (Outside Market Hours)\n"
+            f"Ready for 9:15 AM Live Session | Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
+        )
+    else:
+        while True:
+            now = datetime.now(IST)
+            if now.hour == 15 and now.minute >= 30:
+                print("Market closed (3:30 PM IST). Exiting cleanly.")
+                break
+            try:
+                process_latest_bar()
+            except Exception as e:
+                print("Loop error:", e)
+            time.sleep(20)
