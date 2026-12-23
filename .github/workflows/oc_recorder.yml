@@ -12,7 +12,7 @@ permissions:
 jobs:
   record-oc:
     runs-on: ubuntu-latest
-    timeout-minutes: 195 # 12:30 PM அமர்வுடன் மோதாமல் இருக்க சரியாக 195 நிமிடங்களில் முடியும்
+    timeout-minutes: 195
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -35,6 +35,7 @@ jobs:
           TG_INTRADAY_CHAT_ID: ${{ secrets.TG_INTRADAY_CHAT_ID }}
           TG_SWING_CHAT_ID: ${{ secrets.TG_SWING_CHAT_ID }}
           TG_ALPHA_CHANNEL_ID: ${{ secrets.TG_ALPHA_CHANNEL_ID }}
+          TG_PURE_PA_CHANNEL_ID: ${{ secrets.TG_PURE_PA_CHANNEL_ID }}
           ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
           ANGEL_CLIENT_ID: ${{ secrets.ANGEL_CLIENT_ID }}
           ANGEL_MPIN: ${{ secrets.ANGEL_MPIN }}
@@ -45,6 +46,7 @@ jobs:
           python angel_oc_recorder.py &
           python dual_spot_engines.py &
           python alpha_channel_bot.py &
+          python pure_pa_3000_bot.py &
           wait
 
       - name: Bulletproof Save Options CSV & State to GitHub (Auto-Retry)
@@ -53,7 +55,7 @@ jobs:
           mkdir -p option_chain_data journal
           git config --local user.email "action@github.com"
           git config --local user.name "OC Recorder Bot"
-          git add option_chain_data/ engine_state.json alpha_channel_state.json journal/ || git add option_chain_data/
+          git add option_chain_data/ engine_state.json alpha_channel_state.json pure_pa_3000_state.json journal/ || git add option_chain_data/
           
           if ! git diff --staged --quiet; then
             git commit -m "Auto-Save Nifty Options Data & State [$(date +'%Y-%m-%d %H:%M')]"
@@ -75,5 +77,6 @@ jobs:
             option_chain_data/
             journal/
             alpha_channel_state.json
+            pure_pa_3000_state.json
           retention-days: 30
           if-no-files-found: ignore
