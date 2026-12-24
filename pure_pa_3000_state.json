@@ -1,6 +1,7 @@
 {
   "current_day": "2026-12-24",
   "trades_today": 0,
+  "losses_today": 0,
   "or_high": 25496.25,
   "or_low": 25422.55,
   "bull_state": 0,
@@ -20,7 +21,10 @@
   "active_sl": 0.0,
   "full_risk": 0.0,
   "peak_fav": 0.0,
-  "trail_started": false,
+  "be_moved": false,
+  "tr_swing_ext": 0.0,
+  "tr_pb_ext": 0.0,
+  "in_pb": false,
   "last_processed_bar": "2026-12-24 15:20:00",
   "today_net_pts": 0.0,
   "today_net_pct": 0.0,
@@ -29,5 +33,6 @@
   "cum_equity": 100.0,
   "total_trades_all": 0,
   "eod_report_sent": true,
+  "trail_started": false,
   "pre_alert_sent": false
 }
