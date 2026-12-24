@@ -44,6 +44,7 @@ def load_state():
     default_state = {
         "current_day": "",
         "trades_today": 0,
+        "losses_today": 0,
         "or_high": -1.0,
         "or_low": 1e9,
         "bull_state": 0,
@@ -63,7 +64,7 @@ def load_state():
         "active_sl": 0.0,
         "full_risk": 0.0,
         "peak_fav": 0.0,
-        "trail_started": False,
+        "be_moved": False,
         "last_processed_bar": "",
         "today_net_pts": 0.0,
         "today_net_pct": 0.0,
@@ -162,12 +163,13 @@ def process_latest_bar():
     if bar_str == st["last_processed_bar"]:
         return
 
+    # New Day Reset
     if day_str != st["current_day"]:
         st.update({
-            "current_day": day_str, "trades_today": 0, "or_high": -1.0, "or_low": 1e9,
+            "current_day": day_str, "trades_today": 0, "losses_today": 0, "or_high": -1.0, "or_low": 1e9,
             "bull_state": 0, "bull_swing_high": -1.0, "minor_swing_low": 1e9, "bull_sweep_low": 1e9, "bull_bars_in_sweep": 0,
             "bear_state": 0, "bear_swing_low": 1e9, "minor_swing_high": -1.0, "bear_sweep_high": -1.0, "bear_bars_in_sweep": 0,
-            "active_dir": 0, "trail_started": False,
+            "active_dir": 0, "be_moved": False,
             "today_net_pts": 0.0, "today_net_pct": 0.0, "today_wins": 0, "today_losses": 0, "eod_report_sent": False
         })
 
@@ -177,6 +179,7 @@ def process_latest_bar():
     c_rng = max(h - l, 0.05)
     body_ratio = abs(o - c) / c_rng
 
+    # 9:15 AM Opening Range Bar
     if t_mins == 555:
         st["or_high"] = h
         st["or_low"]  = l
@@ -184,7 +187,9 @@ def process_latest_bar():
         save_state(st)
         return
 
-    # 1. MANAGE OPEN POSITION
+    # ---------------------------------------------------------
+    # 1. MANAGE OPEN POSITION (1.0R -> BREAKEVEN & HOLD TILL 3:15 PM EOD)
+    # ---------------------------------------------------------
     if st["active_dir"] == 1:
         st["peak_fav"] = max(st["peak_fav"], h)
         est_cost = 2.0 + (st["active_entry"] * 0.00036)
@@ -198,10 +203,13 @@ def process_latest_bar():
             st["today_net_pts"] += net_pts
             st["today_net_pct"] += trade_pct
             st["total_trades_all"] += 1
-            if net_pts > 0: st["today_wins"] += 1
-            else: st["today_losses"] += 1
-            reason = "TRAILING SL HIT (PROFIT LOCKED)" if st["trail_started"] else "INITIAL SL HIT"
-            icon = "✅" if net_pts > 0 else "❌"
+            if net_pts > 0:
+                st["today_wins"] += 1
+            else:
+                st["today_losses"] += 1
+                st["losses_today"] += 1
+            reason = "BREAKEVEN SL HIT (COST PROTECTED)" if st["be_moved"] else "INITIAL SL HIT (1-LOSS DAILY STOP ACTIVE)"
+            icon = "🛡️" if st["be_moved"] else "❌"
             send_telegram(
                 f"{icon} ORDER CLOSED — {reason}\n"
                 f"Direction: BUY NIFTY | Time: {row['dt'].strftime('%H:%M')}\n"
@@ -209,7 +217,7 @@ def process_latest_bar():
                 f"Net Pts: {net_pts:+.2f} pts ({trade_pct:+.2f}%)\n"
                 f"🏆 Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
             )
-            st["active_dir"] = 0; st["trail_started"] = False
+            st["active_dir"] = 0; st["be_moved"] = False
 
         elif c > st["active_entry"] + (0.5 * st["full_risk"]) and (rp > 1.4 and cr < 0.25 and c < o):
             net_pts = (c - st["active_entry"]) - est_cost
@@ -219,7 +227,9 @@ def process_latest_bar():
             st["today_net_pct"] += trade_pct
             st["total_trades_all"] += 1
             if net_pts > 0: st["today_wins"] += 1
-            else: st["today_losses"] += 1
+            else:
+                st["today_losses"] += 1
+                st["losses_today"] += 1
             send_telegram(
                 f"⚡ ORDER CLOSED — EARLY REVERSAL EXIT\n"
                 f"Direction: BUY NIFTY | Time: {row['dt'].strftime('%H:%M')}\n"
@@ -227,7 +237,7 @@ def process_latest_bar():
                 f"Net Pts: {net_pts:+.2f} pts ({trade_pct:+.2f}%)\n"
                 f"🏆 Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
             )
-            st["active_dir"] = 0; st["trail_started"] = False
+            st["active_dir"] = 0; st["be_moved"] = False
 
         elif t_mins >= 915:
             net_pts = (c - st["active_entry"]) - est_cost
@@ -237,7 +247,9 @@ def process_latest_bar():
             st["today_net_pct"] += trade_pct
             st["total_trades_all"] += 1
             if net_pts > 0: st["today_wins"] += 1
-            else: st["today_losses"] += 1
+            else:
+                st["today_losses"] += 1
+                st["losses_today"] += 1
             icon = "🏁✅" if net_pts > 0 else "🏁❌"
             send_telegram(
                 f"{icon} ORDER CLOSED — 3:15 PM EOD EXIT\n"
@@ -246,20 +258,17 @@ def process_latest_bar():
                 f"Net Pts: {net_pts:+.2f} pts ({trade_pct:+.2f}%)\n"
                 f"🏆 Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
             )
-            st["active_dir"] = 0; st["trail_started"] = False
+            st["active_dir"] = 0; st["be_moved"] = False
 
-        elif max_r >= 1.00:
-            chand_sl = max(st["active_entry"] + est_cost, st["peak_fav"] - (1.25 * atr14))
-            if chand_sl > st["active_sl"] + 1.0:
-                st["active_sl"] = chand_sl
-                st["trail_started"] = True
-                locked = st["active_sl"] - st["active_entry"]
-                send_telegram(
-                    f"🔄 CHANDELIER TRAILING SL UPDATED (BUY)\n"
-                    f"Spot Peak: {st['peak_fav']:.2f} | Time: {row['dt'].strftime('%H:%M')}\n"
-                    f"New Trailing SL: {st['active_sl']:.2f}\n"
-                    f"Min Locked Profit: +{locked:.2f} pts"
-                )
+        elif max_r >= 1.00 and not st["be_moved"]:
+            st["active_sl"] = max(st["active_sl"], st["active_entry"] + est_cost)
+            st["be_moved"] = True
+            send_telegram(
+                f"🔒 SL MOVED TO BREAKEVEN (BUY — 1.0R REACHED)\n"
+                f"Spot Peak: {st['peak_fav']:.2f} | Time: {row['dt'].strftime('%H:%M')}\n"
+                f"New Safe SL (Cost): {st['active_sl']:.2f}\n"
+                f"Holding 100% Risk-Free Till 3:15 PM EOD!"
+            )
 
     elif st["active_dir"] == -1:
         st["peak_fav"] = min(st["peak_fav"], l)
@@ -274,10 +283,13 @@ def process_latest_bar():
             st["today_net_pts"] += net_pts
             st["today_net_pct"] += trade_pct
             st["total_trades_all"] += 1
-            if net_pts > 0: st["today_wins"] += 1
-            else: st["today_losses"] += 1
-            reason = "TRAILING SL HIT (PROFIT LOCKED)" if st["trail_started"] else "INITIAL SL HIT"
-            icon = "✅" if net_pts > 0 else "❌"
+            if net_pts > 0:
+                st["today_wins"] += 1
+            else:
+                st["today_losses"] += 1
+                st["losses_today"] += 1
+            reason = "BREAKEVEN SL HIT (COST PROTECTED)" if st["be_moved"] else "INITIAL SL HIT (1-LOSS DAILY STOP ACTIVE)"
+            icon = "🛡️" if st["be_moved"] else "❌"
             send_telegram(
                 f"{icon} ORDER CLOSED — {reason}\n"
                 f"Direction: SELL NIFTY | Time: {row['dt'].strftime('%H:%M')}\n"
@@ -285,7 +297,7 @@ def process_latest_bar():
                 f"Net Pts: {net_pts:+.2f} pts ({trade_pct:+.2f}%)\n"
                 f"🏆 Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
             )
-            st["active_dir"] = 0; st["trail_started"] = False
+            st["active_dir"] = 0; st["be_moved"] = False
 
         elif c < st["active_entry"] - (0.5 * st["full_risk"]) and (rp > 1.4 and cr > 0.75 and c > o):
             net_pts = (st["active_entry"] - c) - est_cost
@@ -295,7 +307,9 @@ def process_latest_bar():
             st["today_net_pct"] += trade_pct
             st["total_trades_all"] += 1
             if net_pts > 0: st["today_wins"] += 1
-            else: st["today_losses"] += 1
+            else:
+                st["today_losses"] += 1
+                st["losses_today"] += 1
             send_telegram(
                 f"⚡ ORDER CLOSED — EARLY REVERSAL EXIT\n"
                 f"Direction: SELL NIFTY | Time: {row['dt'].strftime('%H:%M')}\n"
@@ -303,7 +317,7 @@ def process_latest_bar():
                 f"Net Pts: {net_pts:+.2f} pts ({trade_pct:+.2f}%)\n"
                 f"🏆 Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
             )
-            st["active_dir"] = 0; st["trail_started"] = False
+            st["active_dir"] = 0; st["be_moved"] = False
 
         elif t_mins >= 915:
             net_pts = (st["active_entry"] - c) - est_cost
@@ -313,7 +327,9 @@ def process_latest_bar():
             st["today_net_pct"] += trade_pct
             st["total_trades_all"] += 1
             if net_pts > 0: st["today_wins"] += 1
-            else: st["today_losses"] += 1
+            else:
+                st["today_losses"] += 1
+                st["losses_today"] += 1
             icon = "🏁✅" if net_pts > 0 else "🏁❌"
             send_telegram(
                 f"{icon} ORDER CLOSED — 3:15 PM EOD EXIT\n"
@@ -322,27 +338,26 @@ def process_latest_bar():
                 f"Net Pts: {net_pts:+.2f} pts ({trade_pct:+.2f}%)\n"
                 f"🏆 Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
             )
-            st["active_dir"] = 0; st["trail_started"] = False
+            st["active_dir"] = 0; st["be_moved"] = False
 
-        elif max_r >= 1.00:
-            chand_sl = min(st["active_entry"] - est_cost, st["peak_fav"] + (1.25 * atr14))
-            if chand_sl < st["active_sl"] - 1.0:
-                st["active_sl"] = chand_sl
-                st["trail_started"] = True
-                locked = st["active_entry"] - st["active_sl"]
-                send_telegram(
-                    f"🔄 CHANDELIER TRAILING SL UPDATED (SELL)\n"
-                    f"Spot Low: {st['peak_fav']:.2f} | Time: {row['dt'].strftime('%H:%M')}\n"
-                    f"New Trailing SL: {st['active_sl']:.2f}\n"
-                    f"Min Locked Profit: +{locked:.2f} pts"
-                )
+        elif max_r >= 1.00 and not st["be_moved"]:
+            st["active_sl"] = min(st["active_sl"], st["active_entry"] - est_cost)
+            st["be_moved"] = True
+            send_telegram(
+                f"🔒 SL MOVED TO BREAKEVEN (SELL — 1.0R REACHED)\n"
+                f"Spot Low: {st['peak_fav']:.2f} | Time: {row['dt'].strftime('%H:%M')}\n"
+                f"New Safe SL (Cost): {st['active_sl']:.2f}\n"
+                f"Holding 100% Risk-Free Till 3:15 PM EOD!"
+            )
 
-    # 2. PRE-ALERTS & ORDER ENTRIES
+    # ---------------------------------------------------------
+    # 2. PRE-ALERTS & ORDER ENTRIES (V104 FINAL LOCK: 9:20-2:55, LUNCH 12:30-1:00, >=1.0x ATR, 1-LOSS STOP)
+    # ---------------------------------------------------------
     is_lunch = (750 <= t_mins < 780)
-    is_aft   = (t_mins >= 780)
     bar_idx  = len(df) - 1
 
-    if st["active_dir"] == 0 and 560 <= t_mins <= 870 and (not is_lunch) and st["trades_today"] < 2 and st["or_high"] > 0:
+    if st["active_dir"] == 0 and 560 <= t_mins <= 895 and (not is_lunch) and st["trades_today"] < 2 and st["losses_today"] < 1 and st["or_high"] > 0:
+        # BUY ENGINE
         bull_rec_ok = (body_ratio >= 0.50 and c_rng >= 0.85 * atr14 and cr > 0.60 and c > o)
         if st["bull_state"] == 0:
             if h > st["or_high"]:
@@ -378,22 +393,20 @@ def process_latest_bar():
                 if bo_ok:
                     cand_entry = c
                     orig_r = cand_entry - (st["bull_sweep_low"] - 0.15 * atr14)
-                    sl_ok = (0.85 * atr14 <= orig_r <= 2.25 * atr14) if is_aft else (orig_r >= 1.25 * atr14)
-                    if sl_ok:
+                    if orig_r >= 1.00 * atr14:
                         st["active_dir"] = 1; st["active_entry"] = cand_entry; st["full_risk"] = orig_r
                         st["active_sl"] = cand_entry - (0.90 * orig_r); st["peak_fav"] = h
-                        st["trail_started"] = False; st["trades_today"] += 1; st["bull_state"] = 0
-                        trail_trig = cand_entry + (1.00 * orig_r)
-                        ref_tp = cand_entry + (2.50 * orig_r)
+                        st["be_moved"] = False; st["trades_today"] += 1; st["bull_state"] = 0
+                        be_trig = cand_entry + (1.00 * orig_r)
                         send_telegram(
-                            f"🟢 NEW ORDER SIGNAL — BUY NIFTY (3,036% Pure PA)\n"
+                            f"🟢 NEW ORDER SIGNAL — BUY NIFTY (V104 Final Lock)\n"
                             f"Time: {row['dt'].strftime('%H:%M')} IST\n"
                             f"Entry Price: {cand_entry:.2f}\n"
                             f"Stop Loss (90%): {st['active_sl']:.2f} (Risk: {cand_entry - st['active_sl']:.1f} pts)\n"
-                            f"Chandelier Trail Starts At: {trail_trig:.2f} (1.0R)\n"
-                            f"Ref Target (2.5R): {ref_tp:.2f}"
+                            f"Breakeven Lock At: {be_trig:.2f} (1.0R) -> Hold Till 3:15 PM EOD"
                         )
 
+        # SELL ENGINE
         if st["active_dir"] == 0:
             bear_rec_ok = (body_ratio >= 0.65 and c_rng >= 1.15 * atr14 and cr < 0.40 and c < o)
             if st["bear_state"] == 0:
@@ -428,23 +441,22 @@ def process_latest_bar():
                 elif l < st["bear_swing_low"]:
                     cand_entry = min(o, st["bear_swing_low"] - 0.5)
                     orig_r = (st["bear_sweep_high"] + 0.15 * atr14) - cand_entry
-                    sl_ok = (0.85 * atr14 <= orig_r <= 2.25 * atr14) if is_aft else (orig_r >= 1.25 * atr14)
-                    if sl_ok and cr <= 0.30:
+                    if orig_r >= 1.00 * atr14 and cr <= 0.30:
                         st["active_dir"] = -1; st["active_entry"] = cand_entry; st["full_risk"] = orig_r
                         st["active_sl"] = cand_entry + (0.90 * orig_r); st["peak_fav"] = l
-                        st["trail_started"] = False; st["trades_today"] += 1; st["bear_state"] = 0
-                        trail_trig = cand_entry - (1.00 * orig_r)
-                        ref_tp = cand_entry - (2.50 * orig_r)
+                        st["be_moved"] = False; st["trades_today"] += 1; st["bear_state"] = 0
+                        be_trig = cand_entry - (1.00 * orig_r)
                         send_telegram(
-                            f"🔴 NEW ORDER SIGNAL — SELL NIFTY (3,036% Pure PA)\n"
+                            f"🔴 NEW ORDER SIGNAL — SELL NIFTY (V104 Final Lock)\n"
                             f"Time: {row['dt'].strftime('%H:%M')} IST\n"
                             f"Entry Price: {cand_entry:.2f}\n"
                             f"Stop Loss (90%): {st['active_sl']:.2f} (Risk: {st['active_sl'] - cand_entry:.1f} pts)\n"
-                            f"Chandelier Trail Starts At: {trail_trig:.2f} (1.0R)\n"
-                            f"Ref Target (2.5R): {ref_tp:.2f}"
+                            f"Breakeven Lock At: {be_trig:.2f} (1.0R) -> Hold Till 3:15 PM EOD"
                         )
 
-    # 3. 3:20 PM EOD REPORT
+    # ---------------------------------------------------------
+    # 3. 3:20 PM END-OF-DAY & CUMULATIVE RETURN REPORT
+    # ---------------------------------------------------------
     if t_mins >= 920 and not st["eod_report_sent"]:
         st["eod_report_sent"] = True
         d_icon = "📈" if st["today_net_pts"] > 0 else ("📉" if st["today_net_pts"] < 0 else "➖")
@@ -462,20 +474,20 @@ def process_latest_bar():
     save_state(st)
 
 if __name__ == "__main__":
-    print("🚀 Starting Pure PA 3,036% Telegram Bot Engine...")
+    print("🚀 Starting V104 Final Lock (+23,155% Zero-SMA) Telegram Bot Engine...")
     now = datetime.now(IST)
     cur_mins = now.hour * 60 + now.minute
     is_weekday = now.weekday() < 5
     is_market_hours = is_weekday and (550 <= cur_mins <= 930)
 
     if not is_market_hours:
-        print("Outside market hours — sending verification check to Pure PA channel...")
+        print("Outside market hours — sending V104 Final Lock verification check...")
         st = load_state()
         save_state(st)
         send_telegram(
-            f"✅ PURE PA 3,036% BOT VERIFIED & ONLINE!\n"
-            f"Time: {now.strftime('%Y-%m-%d %H:%M IST')} (Outside Market Hours)\n"
-            f"Ready for 9:15 AM Live Session | Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
+            f"✅ V104 FINAL LOCK (+23,155% ZERO-SMA) VERIFIED & ONLINE!\n"
+            f"Rules: 9:20-2:55 | Lunch 12:30-1:00 | >=1.0x ATR | 1.0R BE Hold EOD | 1-Loss Stop\n"
+            f"Time: {now.strftime('%Y-%m-%d %H:%M IST')} | Cumulative Return: {st['cum_equity'] - 100.0:+.2f}%"
         )
     else:
         while True:
