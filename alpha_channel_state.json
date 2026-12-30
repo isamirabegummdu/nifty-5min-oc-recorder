@@ -3,5 +3,6 @@
   "sent_alerts": [],
   "closed_trades": [],
   "eod_report_sent": false,
-  "active_swing": null
+  "active_swing": null,
+  "test_ping_sent": true
 }
