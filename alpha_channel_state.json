@@ -1,8 +1,7 @@
 {
-  "date": "2026-12-31",
+  "date": "2027-01-01",
   "sent_alerts": [],
   "closed_trades": [],
   "eod_report_sent": false,
-  "active_swing": null,
-  "test_ping_sent": true
+  "active_swing": null
 }
